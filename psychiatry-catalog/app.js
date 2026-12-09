@@ -84,10 +84,18 @@ const parentIds=new Set(ds.map(d=>d.parent).filter(Boolean));
 const clinical=p.getAll("disorder").length>0||p.getAll("emergency").length>0||p.getAll("theme").includes("1");
 const approval=d=>parentIds.has(d.id)&&/утвержден.*(?:клиническ|протокол|рекомендац)/i.test(norm(d.title));
 const clinicalDoc=d=>d.origin==="gl"||/клинический протокол/i.test(d.type||"")||/клинический протокол/i.test(d.recordKind||"");
-const tier=d=>exact(d)?0:approval(d)?4:clinical&&clinicalDoc(d)?1:clinical&&d.general?3:2;
+// An amending act is secondary to its substantive base act in relevance ranking.
+const amendment=d=>/^(?:об изменении|о внесении (?:изменени|дополнени)|об отмене|о признании утративш)/i.test(norm(d.title))||(/изменяющий/i.test(d.role||"")&&!/профильный|смежный/i.test(d.role||""));
+const tier=d=>exact(d)?0:amendment(d)?5:approval(d)?4:clinical&&clinicalDoc(d)?1:clinical&&d.general?3:2;
 const score=d=>{let t=norm(d.title),n=norm(d.number);let terms=q.split(/\s+/).filter(Boolean);let specificity=p.getAll("disorder").length&&clinicalDoc(d)?Math.max(0,14-(d.disorder||[]).length):0;return terms.reduce((v,a)=>v+(t.includes(a)?12:0)+(n.includes(a)?15:0)+(norm(d.keywords).includes(a)?4:0),0)+(!archived(d)?5:0)+(/действует|актуальна/i.test(d.status)?3:0)+specificity};
 let rank=d=>({"Конституция":0,"Кодекс":1,"Закон":2,"Указ":3,"Декрет":3,"Постановление":4,"Приказ":5}[d.type]??9);
-return ds.slice().sort((a,b)=>{if(sort==="new")return dt(b.date).localeCompare(dt(a.date));if(sort==="old")return dt(a.date).localeCompare(dt(b.date));if(sort==="updated")return dt(b.updated||b.date).localeCompare(dt(a.updated||a.date));if(sort==="az")return a.title.localeCompare(b.title,"ru");if(sort==="force")return (a.origin==="gl")-(b.origin==="gl")||rank(a)-rank(b)||a.title.localeCompare(b.title,"ru");return tier(a)-tier(b)||score(b)-score(a)||dt(b.date).localeCompare(dt(a.date))||a.id.localeCompare(b.id)})}
+const ranked=ds.slice().sort((a,b)=>{if(sort==="new")return dt(b.date).localeCompare(dt(a.date));if(sort==="old")return dt(a.date).localeCompare(dt(b.date));if(sort==="updated")return dt(b.updated||b.date).localeCompare(dt(a.updated||a.date));if(sort==="az")return a.title.localeCompare(b.title,"ru");if(sort==="force")return (a.origin==="gl")-(b.origin==="gl")||rank(a)-rank(b)||a.title.localeCompare(b.title,"ru");return tier(a)-tier(b)||score(b)-score(a)||dt(b.date).localeCompare(dt(a.date))||a.id.localeCompare(b.id)});
+// Stable dependency ordering within relevance mode, excluding exact searches,
+// uncertain relations, and non-amendment links. Ignore cyclic constraints.
+if(sort!=="rel")return ranked;
+const ids=new Set(ranked.map(d=>d.id)),before=new Map(ranked.map(d=>[d.id,new Set()]));
+for(const r of data.relations||[]){if(ids.has(r.a)&&ids.has(r.b)&&r.a!==r.b&&["Актуальная","Историческая"].includes(r.status)&&/^(изменяет|дополняет|отменяет частично)$/i.test(r.type||"")){const d=ranked.find(x=>x.id===r.b);if(amendment(d)&&!exact(d))before.get(r.b).add(r.a)}}
+const output=[],seen=new Set(),pending=ranked.slice();while(pending.length){const i=pending.findIndex(d=>[...before.get(d.id)].every(x=>seen.has(x)));if(i<0){output.push(...pending);break}const [d]=pending.splice(i,1);output.push(d);seen.add(d.id)}return output}
 function st(d){let c=/действует|актуальна/i.test(d.status)?"good":/утратил|отозвана|заменена/i.test(d.status)?"bad":"warn";return `<span class="status ${c}">${esc(d.status||"Статус не установлен")}</span>`}
 const origin=d=>d.origin==="by"?"Белорусские НПА":"Международные рекомендации";
 const actionLinks=d=>`${d.file?`<a href="${esc(d.file)}" target="_blank" rel="noopener noreferrer">PDF</a>`:""}${d.source?`<a href="${esc(d.source)}" target="_blank" rel="noopener noreferrer">Источник</a>`:""}`;
